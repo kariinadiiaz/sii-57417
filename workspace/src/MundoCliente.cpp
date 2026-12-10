@@ -1,7 +1,7 @@
 
-// MundoCliente.cpp: CMundo del cliente (Práctica 4)
-// No calcula el juego: recibe las coordenadas del servidor, las dibuja,
-// manda las teclas al servidor y comparte datos con el bot.
+// MundoCliente.cpp: CMundo del cliente
+// No calcula el juego: recibe las coordenadas del servidor por socket,
+// las dibuja, le manda las teclas y comparte datos con el bot.
 //
 //////////////////////////////////////////////////////////////////////
 #include <fstream>
@@ -13,7 +13,7 @@
 #include <string.h>
 #include <math.h>
 
-// Práctica 3 (fichero proyectado, bot) y Práctica 4 (FIFOs con el servidor)
+// P3 (fichero proyectado, bot) y P5 (socket con el servidor)
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -21,8 +21,9 @@
 #include <unistd.h>
 
 #define FICHERO_BOT "/tmp/datos_bot"
-#define FIFO_COORDENADAS "/tmp/FIFO_coordenadas"
-#define FIFO_TECLAS      "/tmp/FIFO_teclas"
+// IP y puerto del servidor (en parejas: la IP del ordenador del servidor)
+#define IP_SERVIDOR "127.0.0.1"
+#define PUERTO      12000
 
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction
@@ -35,11 +36,8 @@ CMundo::CMundo()
 
 CMundo::~CMundo()
 {
-	// P4: cerrar la tuberia de coordenadas (la destruye el servidor)
-	close(fd_coordenadas);
-	// P4: cerrar y destruir la tuberia de teclas (la creo yo)
-	close(fd_teclas);
-	unlink(FIFO_TECLAS);
+	// P5: cerrar el socket
+	s_comunicacion.Close();
 	// P3: deshacer la proyeccion en memoria
 	munmap(pdatos, sizeof(DatosMemCompartida));
 }
@@ -135,13 +133,17 @@ void CMundo::OnDraw()
 
 void CMundo::OnTimer(int value)
 {
-	// P4: leer las coordenadas que manda el servidor
+	// P5: recibir las coordenadas del servidor
+	// (TCP puede partir el mensaje, asi que leo hasta tener los 200 bytes)
 	char cad[200];
-	if (read(fd_coordenadas, cad, sizeof(cad)) <= 0)
-	{
-		exit(0);	// el servidor ha terminado (fin de partida)
+	int leidos = 0;
+	while (leidos < (int)sizeof(cad)) {
+		int n = s_comunicacion.Receive(cad + leidos, sizeof(cad) - leidos);
+		if (n <= 0)
+			exit(0);	// el servidor ha cerrado (fin de partida)
+		leidos += n;
 	}
-	// P4: actualizar los atributos con los datos recibidos
+	// actualizar los atributos con los datos recibidos
 	sscanf(cad, "%f %f %f %f %f %f %f %f %f %f %d %d",
 		&esfera.centro.x, &esfera.centro.y,
 		&jugador1.x1, &jugador1.y1, &jugador1.x2, &jugador1.y2,
@@ -158,10 +160,10 @@ void CMundo::OnTimer(int value)
 
 void CMundo::OnKeyboardDown(unsigned char key, int x, int y)
 {
-	// P4: enviar la tecla al servidor
+	// P5: enviar la tecla al servidor por el socket
 	char cad[100];
 	sprintf(cad, "%c", key);
-	write(fd_teclas, cad, strlen(cad) + 1);
+	s_comunicacion.Send(cad, strlen(cad) + 1);
 }
 
 void CMundo::Init()
@@ -170,21 +172,19 @@ void CMundo::Init()
 	puntos2=0;
 
 
-	// P4: abrir en lectura la tuberia de coordenadas (la crea el servidor)
-	fd_coordenadas = open(FIFO_COORDENADAS, O_RDONLY);
-	if (fd_coordenadas < 0) {
-		perror("No se puede abrir la FIFO de coordenadas (¿has lanzado el servidor?)");
-		exit(1);
-	}
+	// P5: pedir el nombre por teclado
+	char nombre[100];
+	printf("Introduce tu nombre: ");
+	fflush(stdout);
+	if (scanf("%99s", nombre) != 1)
+		strcpy(nombre, "Anonimo");
 
-	// P4: crear la tuberia de teclas y abrirla en escritura
-	unlink(FIFO_TECLAS);
-	mkfifo(FIFO_TECLAS, 0600);
-	fd_teclas = open(FIFO_TECLAS, O_WRONLY);
-	if (fd_teclas < 0) {
-		perror("No se puede abrir la FIFO de teclas");
+	// P5: conectarse al servidor y mandarle el nombre
+	if (s_comunicacion.Connect((char*)IP_SERVIDOR, PUERTO) < 0) {
+		printf("No se pudo conectar (¿esta lanzado el servidor?)\n");
 		exit(1);
 	}
+	s_comunicacion.Send(nombre, strlen(nombre) + 1);
 
 	// P3: crear el fichero del tamaño de DatosMemCompartida (open + ftruncate)
 	int fd = open(FICHERO_BOT, O_RDWR | O_CREAT | O_TRUNC, 0666);

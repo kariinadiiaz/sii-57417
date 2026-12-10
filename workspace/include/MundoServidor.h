@@ -1,4 +1,4 @@
-// MundoServidor.h: CMundo del programa servidor (Práctica 4)
+// MundoServidor.h: CMundo del programa servidor
 //
 //////////////////////////////////////////////////////////////////////
 
@@ -6,6 +6,7 @@
 #define MUNDOSERVIDOR_H
 
 #include <vector>
+#include <string>
 #include <pthread.h>
 #include "Plano.h"
 
@@ -15,6 +16,7 @@
 
 #include "Esfera.h"
 #include "Raqueta.h"
+#include "Socket.h"
 
 
 class CMundo  
@@ -42,12 +44,13 @@ public:
 	// P2: tuberia (FIFO) hacia el logger
 	int fd_logger;
 
-	// P4: tuberia servidor -> cliente (coordenadas)
-	int fd_coordenadas;
-	// P4: tuberia cliente -> servidor (teclas), la lee un hilo
-	int fd_teclas;
-	pthread_t thid1;
-	void RecibeComandosJugador();
+	// P5: socket de conexion + un socket por cada cliente conectado
+	Socket servidor;
+	std::vector<Socket> conexiones;
+	std::vector<std::string> nombres;
+	pthread_t thid_conexiones;
+	void GestionaConexiones();
+	void RecibeComandosJugador(int indice);
 };
 
 #endif // !defined(MUNDOSERVIDOR_H)

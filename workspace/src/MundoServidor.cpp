@@ -1,7 +1,7 @@
 
-// MundoServidor.cpp: CMundo del servidor (Práctica 4)
-// Hace la física del juego, avisa al logger, envía coordenadas al cliente
-// y recibe las teclas del cliente en un hilo.
+// MundoServidor.cpp: CMundo del servidor
+// Hace la fisica del juego, avisa al logger y manda las coordenadas
+// a los clientes por socket. Las teclas llegan en un hilo por cliente.
 //
 //////////////////////////////////////////////////////////////////////
 #include <fstream>
@@ -13,15 +13,18 @@
 #include <string.h>
 #include <math.h>
 
-// Práctica 2 (FIFO logger) y Práctica 4 (FIFOs con el cliente + hilo)
+// P2 (FIFO logger) y P5 (sockets + hilos)
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <signal.h>
 
 #define FIFO_LOGGER "/tmp/FIFO_logger"
-#define FIFO_COORDENADAS "/tmp/FIFO_coordenadas"
-#define FIFO_TECLAS      "/tmp/FIFO_teclas"
+// IP y puerto del servidor (para jugar en parejas: poner la IP de ifconfig)
+#define IP_SERVIDOR "127.0.0.1"
+#define PUERTO      12000
+#define MAX_CLIENTES 2		// uno por raqueta
 #define PUNTOS_FIN  3
 
 //////////////////////////////////////////////////////////////////////
@@ -37,11 +40,10 @@ CMundo::~CMundo()
 {
 	// P2: cerrar la tuberia hacia el logger
 	close(fd_logger);
-	// P4: cerrar y destruir la tuberia de coordenadas (la creo yo)
-	close(fd_coordenadas);
-	unlink(FIFO_COORDENADAS);
-	// P4: cerrar la tuberia de teclas (la crea y destruye el cliente)
-	close(fd_teclas);
+	// P5: cerrar los sockets
+	for (int i = 0; i < (int)conexiones.size(); i++)
+		conexiones[i].Close();
+	servidor.Close();
 }
 
 void CMundo::InitGL()
@@ -174,19 +176,26 @@ void CMundo::OnTimer(int value)
 		write(fd_logger, cad, strlen(cad) + 1);
 	}
 
-	// P4: enviar al cliente las coordenadas (al final del OnTimer)
+	// P5: mandar las coordenadas a todos los clientes conectados
 	char cad[200];
 	sprintf(cad, "%f %f %f %f %f %f %f %f %f %f %d %d",
 		esfera.centro.x, esfera.centro.y,
 		jugador1.x1, jugador1.y1, jugador1.x2, jugador1.y2,
 		jugador2.x1, jugador2.y1, jugador2.x2, jugador2.y2,
 		puntos1, puntos2);
-	write(fd_coordenadas, cad, sizeof(cad));
+	for (int i = 0; i < (int)conexiones.size(); i++)
+		conexiones[i].Send(cad, sizeof(cad));
 
 	// P2 (ejercicio propuesto): fin de la partida a los 3 puntos
 	if (puntos1 >= PUNTOS_FIN || puntos2 >= PUNTOS_FIN)
 	{
-		exit(0);	// llama al destructor de mundo -> cierra la FIFO -> el logger termina
+		// cierro yo todo y salgo con _exit: con exit() se destruye el mundo
+		// mientras los hilos siguen usando los sockets -> violacion de segmento
+		close(fd_logger);	// el logger termina
+		for (int i = 0; i < (int)conexiones.size(); i++)
+			conexiones[i].Close();	// los clientes terminan
+		servidor.Close();
+		_exit(0);
 	}
 
 }
@@ -202,32 +211,75 @@ void CMundo::OnKeyboardDown(unsigned char key, int x, int y)
 	}
 }
 
-// P4: funcion que ejecuta el hilo
-void* hilo_comandos(void* d)
+// P5: hilo que acepta clientes
+void* hilo_conexiones(void* d)
 {
 	CMundo* p = (CMundo*) d;
-	p->RecibeComandosJugador();
+	p->GestionaConexiones();
 	return NULL;
 }
 
-// P4: bucle del hilo: lee la tecla que manda el cliente y mueve la raqueta
-void CMundo::RecibeComandosJugador()
+// al hilo de cada cliente hay que pasarle el mundo y el indice
+struct DatosHilo {
+	CMundo* mundo;
+	int indice;
+};
+
+void* hilo_comandos(void* d)
 {
-	// la FIFO de teclas la crea el cliente: esperamos a que exista
-	while ((fd_teclas = open(FIFO_TECLAS, O_RDONLY)) < 0)
-		usleep(100000);
+	DatosHilo* datos = (DatosHilo*) d;
+	datos->mundo->RecibeComandosJugador(datos->indice);
+	delete datos;
+	return NULL;
+}
+
+// P5: bucle infinito con accept(); por cada cliente: nombre, guardar y crear su hilo
+void CMundo::GestionaConexiones()
+{
+	while (1) {
+		Socket s = servidor.Accept();
+
+		char nombre[100];
+		if (s.Receive(nombre, sizeof(nombre)) <= 0) {
+			usleep(100000);	// accept fallido o cliente que se va sin nombre
+			continue;
+		}
+
+		if ((int)conexiones.size() >= MAX_CLIENTES) {
+			printf("Partida llena, se rechaza a %s\n", nombre);
+			s.Close();
+			continue;
+		}
+
+		printf("Se ha conectado %s (raqueta %d)\n", nombre, (int)conexiones.size() + 1);
+		conexiones.push_back(s);
+		nombres.push_back(nombre);
+
+		DatosHilo* datos = new DatosHilo;
+		datos->mundo = this;
+		datos->indice = conexiones.size() - 1;
+		pthread_t thid;
+		pthread_create(&thid, NULL, hilo_comandos, datos);
+	}
+}
+
+// P5: recibe las teclas de un cliente. Indice 0 -> raqueta1, indice 1 -> raqueta2
+void CMundo::RecibeComandosJugador(int indice)
+{
+	Raqueta& jugador = (indice == 0) ? jugador1 : jugador2;
 
 	while (1) {
 		usleep(10);
 		char cad[100];
-		if (read(fd_teclas, cad, sizeof(cad)) <= 0)
-			break;	// el cliente ha cerrado la tuberia
+		if (conexiones[indice].Receive(cad, sizeof(cad)) <= 0) {
+			printf("%s se ha desconectado\n", nombres[indice].c_str());
+			break;
+		}
 		unsigned char key;
 		sscanf(cad, "%c", &key);
-		if (key == 's') jugador1.velocidad.y = -4;
-		if (key == 'w') jugador1.velocidad.y = 4;
-		if (key == 'l') jugador2.velocidad.y = -4;
-		if (key == 'o') jugador2.velocidad.y = 4;
+		// cada cliente mueve SU raqueta, use w/s o o/l
+		if (key == 's' || key == 'l') jugador.velocidad.y = -4;
+		if (key == 'w' || key == 'o') jugador.velocidad.y = 4;
 	}
 }
 
@@ -243,19 +295,20 @@ void CMundo::Init()
 		exit(1);
 	}
 
-	// P4: crear la tuberia de coordenadas y abrirla en escritura
-	//     (se queda esperando hasta que arranca el cliente)
-	unlink(FIFO_COORDENADAS);
-	mkfifo(FIFO_COORDENADAS, 0600);
-	fd_coordenadas = open(FIFO_COORDENADAS, O_WRONLY);
-	if (fd_coordenadas < 0) {
-		perror("No se puede abrir la FIFO de coordenadas");
+	// si un cliente se va, send() daria SIGPIPE y mataria al servidor
+	signal(SIGPIPE, SIG_IGN);
+
+	// P5: enlazar el socket de conexion a la IP y puerto y ponerlo a escuchar
+	if (servidor.InitServer((char*)IP_SERVIDOR, PUERTO) < 0) {
+		printf("No se pudo iniciar el servidor\n");
 		exit(1);
 	}
+	// reservo sitio para no mover el vector mientras lo usan los hilos
+	conexiones.reserve(MAX_CLIENTES);
+	nombres.reserve(MAX_CLIENTES);
 
-	// P4: crear el hilo que recibe las teclas del cliente
-	fd_teclas = -1;
-	pthread_create(&thid1, NULL, hilo_comandos, this);
+	// P5: el accept() va en un hilo para no bloquear el juego
+	pthread_create(&thid_conexiones, NULL, hilo_conexiones, this);
 
 	Plano p;
 	//pared inferior

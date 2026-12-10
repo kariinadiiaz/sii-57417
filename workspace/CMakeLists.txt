@@ -10,12 +10,12 @@ SET(COMMON_SRCS
     src/Vector2D.cpp
 )
 
-# Servidor (Práctica 4): física del juego, logger y hilo de teclas
-ADD_EXECUTABLE(servidor src/servidor.cpp src/MundoServidor.cpp ${COMMON_SRCS})
+# Servidor (P4/P5): física del juego, logger, sockets e hilos
+ADD_EXECUTABLE(servidor src/servidor.cpp src/MundoServidor.cpp src/Socket.cpp ${COMMON_SRCS})
 TARGET_LINK_LIBRARIES(servidor glut GL GLU pthread)
 
-# Cliente (Práctica 4): dibuja, manda teclas y habla con el bot
-ADD_EXECUTABLE(cliente src/cliente.cpp src/MundoCliente.cpp ${COMMON_SRCS})
+# Cliente (P4/P5): dibuja, manda teclas por socket y habla con el bot
+ADD_EXECUTABLE(cliente src/cliente.cpp src/MundoCliente.cpp src/Socket.cpp ${COMMON_SRCS})
 TARGET_LINK_LIBRARIES(cliente glut GL GLU)
 
 # Logger (Práctica 2)

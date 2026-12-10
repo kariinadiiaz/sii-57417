@@ -1,4 +1,4 @@
-// MundoCliente.h: CMundo del programa cliente (Práctica 4)
+// MundoCliente.h: CMundo del programa cliente
 //
 //////////////////////////////////////////////////////////////////////
 
@@ -14,6 +14,7 @@
 
 #include "Esfera.h"
 #include "Raqueta.h"
+#include "Socket.h"
 #include "DatosMemCompartida.h"
 
 class CMundo  
@@ -41,10 +42,8 @@ public:
 	// P3: memoria compartida con el bot
 	DatosMemCompartida* pdatos;
 
-	// P4: tuberia servidor -> cliente (coordenadas)
-	int fd_coordenadas;
-	// P4: tuberia cliente -> servidor (teclas)
-	int fd_teclas;
+	// P5: socket para hablar con el servidor
+	Socket s_comunicacion;
 };
 
 #endif // !defined(MUNDOCLIENTE_H)

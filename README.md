@@ -35,4 +35,13 @@ make
 - FIFO `/tmp/FIFO_coordenadas` (servidor → cliente): en cada `OnTimer` el servidor envía con `sprintf` la posición de la pelota, de las raquetas y los puntos; el cliente la lee con `sscanf`.
 - FIFO `/tmp/FIFO_teclas` (cliente → servidor): el cliente envía cada tecla en `OnKeyboardDown`; en el servidor la recibe un hilo (`pthread_create` + `RecibeComandosJugador`) para no bloquear el juego.
 - El `logger` sigue conectado al servidor y el `bot` al cliente.
-- Orden de ejecución: `./logger`, `./servidor`, `./cliente` y después `./bot`.
+- Orden de ejecución (práctica 4): `./logger`, `./servidor`, `./cliente` y después `./bot`.
+
+## Práctica 5 — Comunicación por sockets
+- Se quitan las dos FIFOs entre cliente y servidor; ahora todo va por un socket TCP usando la clase `Socket` (`Socket.cpp`/`Socket.h` de `external`).
+- **Servidor**: socket de conexión enlazado a `127.0.0.1:12000` (`InitServer`). Un hilo (`GestionaConexiones`) hace `Accept()` en bucle; por cada cliente recibe su nombre, lo imprime, guarda el socket y el nombre en dos `vector` y crea un hilo `RecibeComandosJugador(indice)` para sus teclas. En cada `OnTimer` manda las coordenadas a todos los clientes.
+- **Cliente**: pide el nombre por teclado, se conecta al servidor, le manda el nombre, recibe las coordenadas en `OnTimer` y envía las teclas en `OnKeyboardDown`.
+- **Varios clientes**: el primero que se conecta lleva la raqueta 1 y el segundo la raqueta 2 (cada uno puede usar `w`/`s` u `o`/`l`). Máximo 2.
+- `logger` y `bot` siguen igual (el bot va con el cliente de la raqueta 1).
+- Orden de ejecución: `./logger`, `./servidor`, `./cliente` (uno o dos) y `./bot`.
+- Para jugar en dos ordenadores, cambiar `IP_SERVIDOR` en `MundoServidor.cpp` y `MundoCliente.cpp` por la IP del servidor (`ifconfig`).
