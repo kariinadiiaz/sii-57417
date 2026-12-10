@@ -19,7 +19,6 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
-#include <signal.h>
 
 #define FICHERO_BOT "/tmp/datos_bot"
 #define FIFO_COORDENADAS "/tmp/FIFO_coordenadas"
@@ -170,8 +169,6 @@ void CMundo::Init()
 	puntos1=0;
 	puntos2=0;
 
-	// si el servidor se cierra, que write() no mate al cliente sin limpiar
-	signal(SIGPIPE, SIG_IGN);
 
 	// P4: abrir en lectura la tuberia de coordenadas (la crea el servidor)
 	fd_coordenadas = open(FIFO_COORDENADAS, O_RDONLY);
